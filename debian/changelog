@@ -1,3 +1,9 @@
+xr-shell (0.3.22) unstable; urgency=medium
+
+  * Expose the component socket for event-driven transport.
+
+ -- bits <bigbits@hackx.cc>  Sun, 29 Nov 2026 05:22:12 +0800
+
 xr-shell (0.3.21) unstable; urgency=medium
 
   * Write immutable pixel snapshots directly from shared rows.

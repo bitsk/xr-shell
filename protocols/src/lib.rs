@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::{
     io, mem,
     os::{
-        fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd},
+        fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd},
         unix::ffi::OsStrExt,
     },
     path::Path,
@@ -248,6 +248,12 @@ pub struct Client {
     pub welcome: Value,
     next_request: u64,
 }
+impl AsFd for Client {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.socket.fd.as_fd()
+    }
+}
+
 impl Client {
     pub fn connect(path: &Path, role: &str, required: &[&str]) -> Result<Self> {
         let socket = SeqPacket::connect(path)?;
