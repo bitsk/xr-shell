@@ -823,11 +823,12 @@ fn frame_loop(
         };
         let input_head_flags = flags.into_raw();
         let dt = state.predicted_display_period.as_nanos() as f32 / 1e9;
+        let mut geometry_changed = false;
         if let Some(d) = desktop.as_mut() {
             if let Some(centre) = recenter::center_eye(flags, &views) {
                 let q = centre.orientation;
                 d.observe_horizon_head(head_position, [q.x, q.y, q.z, q.w]);
-                d.update_head(head_position, [q.x, q.y, q.z, q.w], dt);
+                geometry_changed = d.update_head(head_position, [q.x, q.y, q.z, q.w], dt);
             } else {
                 d.invalidate_horizon_head();
             }
@@ -838,7 +839,11 @@ fn frame_loop(
             }
         }
         let head_controls_done = timeline::now();
-        let hand_joints = hands.sample(space, state.predicted_display_time);
+        let hand_joints = if controls.sample_hands() {
+            hands.sample(space, state.predicted_display_time)
+        } else {
+            [None, None]
+        };
         let hand_joint_count = hand_joints
             .each_ref()
             .map(|j| j.as_ref().map_or(0, |v| v.len()));
@@ -875,12 +880,14 @@ fn frame_loop(
         }
         input_times[1] = timeline::now();
         if let Some(d) = desktop.as_mut() {
-            d.animate(dt);
+            geometry_changed |= d.animate(dt);
             if let Some(panels) = d.panels()? {
                 renderer.update_panels(&panels)?;
+                geometry_changed = true;
             }
             input_times[2] = timeline::now();
-            renderer.update_panel_poses(d.panel_poses(), head_position)?;
+            let poses = (geometry_changed || !d.spatial_fast_path).then(|| d.panel_poses());
+            renderer.update_panel_poses(poses, head_position)?;
             input_times[3] = timeline::now();
             // Optical hands use measured grip/aim and the existing 6DoF routes.
             // Do not draw a physical controller body at an optical palm pose.

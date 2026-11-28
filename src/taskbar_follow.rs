@@ -75,19 +75,21 @@ impl TaskbarFollow {
         }
         if self.following {
             let step = delta.clamp(-3. * dt, 3. * dt);
+            let old_yaw = self.yaw_radians;
             self.yaw_radians += step;
             if delta.abs() < 2f32.to_radians() {
                 self.following = false;
             }
-            changed |= step.abs() > 0.00001;
+            changed |= self.yaw_radians != old_yaw;
         }
         let target = add(position, self.rotate(taskbar::EYE_TO_CENTER));
         let alpha = (dt * 8.).clamp(0., 1.);
         for (current, target) in self.position_m.iter_mut().zip(target) {
             let step = (target - *current) * alpha;
             // Update all axes together so small deltas cannot shear the islands.
+            let old_position = *current;
             *current += step;
-            changed |= step.abs() > 0.00001;
+            changed |= *current != old_position;
         }
         changed
     }

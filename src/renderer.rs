@@ -194,6 +194,7 @@ pub struct Renderer {
     ui_uniform: Option<Buffer>,
     panel_uniforms: Vec<f32>,
     uniform_offset: Option<[f32; 3]>,
+    panel_indices: Buffer,
     ui_offset: [f32; 3],
     ui_anchor_ready: bool,
 }
@@ -220,6 +221,7 @@ impl Renderer {
             render_mono_ns: [0; 9],
             retire_mono_ns: [0; 3],
             draw_spans: std::cell::RefCell::new(Vec::with_capacity(25)),
+            panel_indices: panel_indices(gpu.clone())?,
             gpu,
             eyes: Vec::new(),
             format,
@@ -1014,6 +1016,12 @@ impl Renderer {
                 // Opaque window/glyph cores establish per-pixel depth before
                 // sorted translucent glass. Intersecting opaque panels no longer
                 // depend on their centre-distance order.
+                d.cmd_bind_index_buffer(
+                    self.cmd,
+                    self.panel_indices.handle,
+                    0,
+                    vk::IndexType::UINT16,
+                );
                 for (pipeline, omitted) in [
                     (self.opaque_pipeline, SKIP_OPAQUE),
                     (self.spatial_pipeline, SKIP_TRANSLUCENT),
@@ -1022,8 +1030,14 @@ impl Renderer {
                         continue;
                     }
                     d.cmd_bind_pipeline(self.cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
+                    // Every side fragment is discarded by the opaque pipeline.
+                    let count = if omitted == SKIP_OPAQUE {
+                        FRONT_INDICES
+                    } else {
+                        PANEL_INDICES
+                    };
                     if matches!(pass, DrawPass::All) {
-                        d.cmd_draw(self.cmd, 192 + 36 * 6, self.draw_count, 0, 0);
+                        d.cmd_draw_indexed(self.cmd, count, self.draw_count, 0, 0, 0);
                     } else {
                         let desired = match pass {
                             DrawPass::Background => -1,
@@ -1032,10 +1046,11 @@ impl Renderer {
                         };
                         for (index, part) in self.partition.iter().enumerate() {
                             if *part == desired {
-                                d.cmd_draw(
+                                d.cmd_draw_indexed(
                                     self.cmd,
-                                    if desired == 0 { 192 } else { 192 + 36 * 6 },
+                                    if desired == 0 { FRONT_INDICES } else { count },
                                     1,
+                                    0,
                                     0,
                                     index as u32,
                                 );
@@ -1292,6 +1307,35 @@ impl Drop for Renderer {
             d.destroy_command_pool(self.pool, None);
         }
     }
+}
+
+// The shader derives positions from the vertex index. Adjacent front strips
+// share their boundary, while each perimeter edge keeps its own side normal.
+const FRONT_INDICES: u32 = 32 * 6;
+const PANEL_INDICES: u32 = FRONT_INDICES + 36 * 6;
+fn panel_indices(gpu: Rc<Gpu>) -> Result<Buffer> {
+    let mut bytes = Vec::with_capacity(PANEL_INDICES as usize * 2);
+    for strip in 0..68u16 {
+        let base = strip * 6;
+        let (left_top, left_bottom) = if (1..32).contains(&strip) {
+            (base - 5, base - 4)
+        } else {
+            (base, base + 5)
+        };
+        for index in [
+            left_top,
+            base + 1,
+            base + 2,
+            left_top,
+            base + 2,
+            left_bottom,
+        ] {
+            bytes.extend_from_slice(&index.to_ne_bytes());
+        }
+    }
+    let buffer = Buffer::host(gpu, bytes.len() as u64, vk::BufferUsageFlags::INDEX_BUFFER)?;
+    buffer.write(&bytes)?;
+    Ok(buffer)
 }
 
 fn mip_count(width: u32, height: u32) -> u32 {
@@ -1853,12 +1897,14 @@ impl Renderer {
 
     pub fn update_panel_poses(
         &mut self,
-        mut poses: Vec<crate::desktop::spatial_ui::Geometry>,
+        poses: Option<Vec<crate::desktop::spatial_ui::Geometry>>,
         origin: [f32; 3],
     ) -> Result<()> {
-        poses.sort_by(|a, b| {
+        let offset = self.ui_offset;
+        let order = |a: &crate::desktop::spatial_ui::Geometry,
+                     b: &crate::desktop::spatial_ui::Geometry| {
             let distance = |p: &crate::desktop::spatial_ui::Geometry| {
-                crate::spatial::add(p.anchor, self.ui_offset)
+                crate::spatial::add(p.anchor, offset)
                     .iter()
                     .zip(origin)
                     .map(|(a, b)| (a - b) * (a - b))
@@ -1871,13 +1917,23 @@ impl Renderer {
                     .total_cmp(&distance(a))
                     .then(a.group.cmp(&b.group))
             }
-        });
-        // Head movement may change transparent draw order even in a static scene.
-        // Compare after sorting. A repacked atlas invalidates the stored UVs.
-        if self.uniform_offset == Some(self.ui_offset) && poses == self.geometry {
-            return Ok(());
+        };
+        // Even with unchanged panel poses the head can cross a transparency
+        // ordering boundary. Only a changed order (or atlas/anchor) needs a write.
+        let uniforms_valid = self.uniform_offset == Some(offset);
+        if let Some(mut poses) = poses {
+            poses.sort_by(order);
+            if uniforms_valid && poses == self.geometry {
+                return Ok(());
+            }
+            self.geometry = poses;
+        } else if self.geometry.is_sorted_by(|a, b| order(a, b).is_le()) {
+            if uniforms_valid {
+                return Ok(());
+            }
+        } else {
+            self.geometry.sort_by(order);
         }
-        self.geometry = poses;
         self.draw_count = self.geometry.len() as u32;
         let values = &mut self.panel_uniforms;
         values.clear();

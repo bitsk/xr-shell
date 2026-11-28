@@ -148,6 +148,13 @@ impl Controls {
             "runtime"
         }
     }
+    pub fn sample_hands(&self) -> bool {
+        self.root.as_ref().is_none_or(|v| {
+            v["session_active"] != false
+                && v["preferences"]["hand_tracking_enabled"] != false
+                && v["capabilities"]["hand_tracking"] != false
+        })
+    }
     pub fn passthrough(&self, default: bool) -> bool {
         self.root.as_ref().map_or(default, |v| {
             v["session_active"] == true && v["preferences"]["passthrough_enabled"] == true

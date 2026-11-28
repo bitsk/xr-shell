@@ -1,3 +1,10 @@
+xr-shell (0.3.13) unstable; urgency=medium
+
+  * Reuse stationary panel geometry and shared mesh vertices in stereo draws.
+  * Honor the session hand tracking preference when locating joints.
+
+ -- bits <bigbits@hackx.cc>  Sun, 29 Nov 2026 02:11:57 +0800
+
 xr-shell (0.3.12) unstable; urgency=medium
 
   * Interpolate rotated panorama rays across the background triangle.

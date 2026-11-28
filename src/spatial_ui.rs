@@ -829,6 +829,7 @@ impl Desktop {
                     *value += step;
                     changed = true;
                 } else {
+                    changed |= *value != target;
                     *value = target;
                 }
             }

@@ -1527,8 +1527,8 @@ impl Desktop {
     pub fn cancel_pointer(&mut self, source: &str, reason: &str) {
         self.cancel_source(source, reason);
         self.last_clicks.remove(source);
-        self.hovers.remove(source);
-        self.companion_hovers.remove(source);
+        self.dirty |= self.hovers.remove(source).is_some();
+        self.dirty |= self.companion_hovers.remove(source).is_some();
     }
     /// Controller back releases any capture before forwarding an Escape tap.
     pub fn controller_back(&mut self) -> Result<()> {
@@ -1587,6 +1587,7 @@ impl Desktop {
         for (k, (position, size, rotation)) in originals {
             self.set_manipulation_geometry(&k, position, size, rotation);
         }
+        self.dirty |= !self.hovers.is_empty() || !self.companion_hovers.is_empty();
         self.hovers.clear();
         self.companion_hovers.clear();
     }
