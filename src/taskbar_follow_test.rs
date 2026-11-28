@@ -711,3 +711,63 @@ fn keyboard_uses_window_controls_and_curved_ray_geometry() {
     assert_eq!(command.message["payload"]["panel"], "keyboard");
     assert_eq!(command.message["payload"]["intent"], "hide");
 }
+
+#[test]
+fn windowless_files_preserves_transparency_and_shared_curved_controls() {
+    let dir = std::env::temp_dir().join(format!(
+        "xr-files-ornaments-{}-{}",
+        std::process::id(),
+        monotonic()
+    ));
+    let mut d = Desktop::new(&dir.join("shell.sock"), true).unwrap();
+    let window = Window {
+        owner: 1,
+        state: json!({"app_id":"org.openkylin.XRFiles","role":"toplevel","workspace":0,"mapped":true,"width":1600,"height":900}),
+        width: 1600,
+        height: 900,
+        pixels: vec![0; 1600 * 900 * 4],
+        position: [0., 1.6, -1.8],
+        rotation: [0.; 3],
+        placed: true,
+        size: [1.7422222 * 1.8 / 1.24, 0.98 * 1.8 / 1.24],
+        frame: 1,
+        minimized: false,
+        curved: true,
+    };
+    d.windows.insert("test:1".into(), window.clone());
+    d.focus = Some("test:1".into());
+    let layout = d.layout(0, 32);
+    let items = layout["items"].as_array().unwrap();
+    let files = items.iter().find(|i| i["id"] == "window:test:1").unwrap();
+    assert_eq!(files["rim_width_px"], 0.);
+    assert_eq!(files["rim_alpha"], 0.);
+    assert_eq!(files["material"], 0.);
+    assert!(files["curve_radius_m"].as_f64().unwrap() > 0.);
+    assert!(!items.iter().any(|i| i["id"] == "shadow:window:test:1"));
+    for kind in [
+        "grab",
+        "orb",
+        "curve",
+        "close",
+        "minimize",
+        "resize-left",
+        "resize-right",
+    ] {
+        assert!(
+            items.iter().any(|i| i["id"] == format!("{kind}:test:1")),
+            "missing {kind}"
+        );
+    }
+    // A normal 2D application keeps its existing decoration contract.
+    let mut ordinary = window;
+    ordinary.state["app_id"] = json!("org.gnome.Pluma");
+    d.windows.insert("test:2".into(), ordinary);
+    let ordinary_layout = d.layout(0, 32);
+    let items = ordinary_layout["items"].as_array().unwrap();
+    let ordinary = items.iter().find(|i| i["id"] == "window:test:2").unwrap();
+    assert_eq!(ordinary["rim_width_px"], 1.5);
+    assert!(items.iter().any(|i| i["id"] == "shadow:window:test:2"));
+    d.windows.clear();
+    drop(d);
+    std::fs::remove_dir_all(dir).unwrap();
+}

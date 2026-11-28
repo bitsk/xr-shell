@@ -481,7 +481,7 @@ impl Desktop {
                 });
             }
         }
-        for (k, _w) in self.windows.iter().filter(|(_, w)| self.visible_window(w)) {
+        for (k, w) in self.windows.iter().filter(|(_, w)| self.visible_window(w)) {
             let Some(frame) = self.window_frame(k, 0) else {
                 continue;
             };
@@ -490,9 +490,9 @@ impl Desktop {
                 frame,
                 source: Source::Window(k.clone()),
                 radius: 16.,
-                rim: 1.5,
-                border: 0.5,
-                material: 2.,
+                rim: if w.windowless_files() { 0. } else { 1.5 },
+                border: if w.windowless_files() { 0. } else { 0.5 },
+                material: if w.windowless_files() { 0. } else { 2. },
             });
         }
         for k in self.companion_keys() {

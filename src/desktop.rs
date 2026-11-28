@@ -119,6 +119,10 @@ struct Window {
     curved: bool,
 }
 impl Window {
+    fn windowless_files(&self) -> bool {
+        self.state["app_id"] == "org.openkylin.XRFiles" && self.state["role"] == "toplevel"
+    }
+
     fn has_window_controls(&self) -> bool {
         match self.state["role"].as_str() {
             None | Some("toplevel") => true,
@@ -1050,6 +1054,27 @@ impl Desktop {
                             curved: false,
                         },
                     );
+                }
+                // The client shelf is designed at 1.24 m. Preserve its angular
+                // metrics at Shell's 1.8 m spawn distance, without changing the
+                // shared view-relative placement or manipulation controls.
+                let w = self.windows.get_mut(&k).unwrap();
+                if w.windowless_files() && w.frame == 0 {
+                    w.size = [1.7422222 * 1.8 / 1.24, 0.98 * 1.8 / 1.24];
+                    if !was_mapped && w.state["mapped"] == true {
+                        // Replace the compositor's bufferless 800x600 placeholder
+                        // before focus-only configures can shrink the SHM canvas.
+                        p.send(
+                            &self.session,
+                            "WindowIntent",
+                            "0",
+                            json!({
+                                "intent":"resize", "surface_id":id,
+                                "window_server_generation":p.generation,
+                                "width":1600, "height":900
+                            }),
+                        )?;
+                    }
                 }
                 if !was_mapped
                     && self.windows[&k].state["mapped"] == true
