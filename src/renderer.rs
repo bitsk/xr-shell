@@ -113,6 +113,7 @@ struct AtlasUpload {
     copies: Vec<vk::BufferImageCopy>,
     gutters: Vec<vk::ImageBlit>,
     clear: bool,
+    dirty_bounds: Option<[u32; 4]>,
 }
 /// Diagnostic cost attribution only: `XR_SHELL_DRAW_SKIP` takes a comma list of
 /// `background`, `panels`, `opaque` and `translucent`; the named draws are
@@ -466,6 +467,7 @@ impl Renderer {
                 environment.width,
                 environment.height,
                 levels,
+                None,
             );
             self.submit()?;
             self.image_view = d.create_image_view(
@@ -1383,6 +1385,87 @@ fn gutter_blits(x: u32, y: u32, w: u32, h: u32) -> Vec<vk::ImageBlit> {
     }
     regions
 }
+// The atlas has power-of-two dimensions. Round changed edges out to whole
+// destination texels, then use their exact source footprint so linear filtering
+// samples the same texel centres as a full-level blit. The panorama can have
+// arbitrary dimensions and always uses the original whole-level scaling.
+fn mip_offsets(
+    width: u32,
+    height: u32,
+    level: u32,
+    dirty: Option<[u32; 4]>,
+) -> ([vk::Offset3D; 2], [vk::Offset3D; 2]) {
+    let offset = |x: u32, y: u32, z: i32| vk::Offset3D {
+        x: x as i32,
+        y: y as i32,
+        z,
+    };
+    let sw = (width >> (level - 1)).max(1);
+    let sh = (height >> (level - 1)).max(1);
+    let dw = (width >> level).max(1);
+    let dh = (height >> level).max(1);
+    if let Some([left, top, right, bottom]) = dirty {
+        let scale = 1 << level;
+        let (x0, y0) = (left / scale, top / scale);
+        let (x1, y1) = (right.div_ceil(scale), bottom.div_ceil(scale));
+        return (
+            [
+                offset(x0 * (sw / dw), y0 * (sh / dh), 0),
+                offset(x1 * (sw / dw), y1 * (sh / dh), 1),
+            ],
+            [offset(x0, y0, 0), offset(x1, y1, 1)],
+        );
+    }
+    (
+        [offset(0, 0, 0), offset(sw, sh, 1)],
+        [offset(0, 0, 0), offset(dw, dh, 1)],
+    )
+}
+
+#[test]
+#[cfg(test)]
+fn partial_atlas_mips_use_the_same_filter_footprint_as_a_full_update() {
+    for (width, height) in [(64, 8), (8, 64), (32, 32), (1, 16), (16, 1)] {
+        for x in 0..width {
+            for y in 0..height {
+                let dirty = [x, y, (x + 7).min(width), (y + 3).min(height)];
+                for level in 1..mip_count(width, height) {
+                    let (src, dst) = mip_offsets(width, height, level, Some(dirty));
+                    let (full_src, full_dst) = mip_offsets(width, height, level, None);
+                    for (base, lo, hi, s0, s1, d0, d1, fs, fd) in [
+                        (
+                            width,
+                            dirty[0],
+                            dirty[2],
+                            src[0].x,
+                            src[1].x,
+                            dst[0].x,
+                            dst[1].x,
+                            full_src[1].x,
+                            full_dst[1].x,
+                        ),
+                        (
+                            height,
+                            dirty[1],
+                            dirty[3],
+                            src[0].y,
+                            src[1].y,
+                            dst[0].y,
+                            dst[1].y,
+                            full_src[1].y,
+                            full_dst[1].y,
+                        ),
+                    ] {
+                        let footprint = base / fd as u32;
+                        assert_eq!(d0 as u32, lo / footprint);
+                        assert_eq!(d1 as u32, hi.div_ceil(footprint));
+                        assert_eq!((s0 * fd, s1 * fd), (d0 * fs, d1 * fs));
+                    }
+                }
+            }
+        }
+    }
+}
 unsafe fn generate_mips(
     gpu: &Gpu,
     cmd: vk::CommandBuffer,
@@ -1390,6 +1473,7 @@ unsafe fn generate_mips(
     width: u32,
     height: u32,
     levels: u32,
+    dirty_bounds: Option<[u32; 4]>,
 ) {
     unsafe {
         let d = &gpu.device;
@@ -1411,16 +1495,12 @@ unsafe fn generate_mips(
                 )
                 .subresource_range(range)],
             );
-            let extent = |l: u32| vk::Offset3D {
-                x: (width >> l).max(1) as i32,
-                y: (height >> l).max(1) as i32,
-                z: 1,
-            };
+            let (src, dst) = mip_offsets(width, height, level, dirty_bounds);
             let blit = vk::ImageBlit::default()
                 .src_subresource(colour_layers().mip_level(level - 1))
-                .src_offsets([vk::Offset3D::default(), extent(level - 1)])
+                .src_offsets(src)
                 .dst_subresource(colour_layers().mip_level(level))
-                .dst_offsets([vk::Offset3D::default(), extent(level)]);
+                .dst_offsets(dst);
             d.cmd_blit_image(
                 cmd,
                 image,
@@ -1695,6 +1775,7 @@ impl Renderer {
                 a.width,
                 a.height,
                 mip_count(a.width, a.height),
+                upload.dirty_bounds,
             );
         }
     }
@@ -1813,6 +1894,7 @@ impl Renderer {
             let mut offset = 0;
             let mut copies = Vec::new();
             let mut gutters = Vec::new();
+            let mut bounds = [width, height, 0, 0];
             for &i in &changed {
                 let p = &panels[i];
                 let (x, y) = packing[i];
@@ -1835,6 +1917,11 @@ impl Renderer {
                         }),
                 );
                 gutters.extend(gutter_blits(x, y, p.width, p.height));
+                let (left, top) = (x - 16, y - 16);
+                bounds[0] = bounds[0].min(left);
+                bounds[1] = bounds[1].min(top);
+                bounds[2] = bounds[2].max(left + align_tile(p.width + 32));
+                bounds[3] = bounds[3].max(top + align_tile(p.height + 32));
                 offset += p.bgra.len();
             }
             // The preceding render completed before XR release. Keep this batch
@@ -1851,6 +1938,7 @@ impl Renderer {
                 copies,
                 gutters,
                 clear: full,
+                dirty_bounds: (!full && !changed.is_empty()).then_some(bounds),
             });
             if crate::ui_profile() || started.elapsed().as_millis() >= 8 {
                 eprintln!(
