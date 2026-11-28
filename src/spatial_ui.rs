@@ -698,7 +698,7 @@ impl Desktop {
                     canvas.symbolic([5., 5., 22., 22.], icon, theme.colour("foreground"));
                 }
             }
-            let pixels: Arc<[u8]> = canvas.rgba().into();
+            let pixels = Arc::new(canvas.rgba());
             let variants = if matches!(&draw.source, Source::Node(id,node) if ["Button","Slider"].contains(&self.peers[id].nodes[node].kind.as_str()))
             {
                 3

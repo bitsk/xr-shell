@@ -191,7 +191,7 @@ pub struct Panel {
     pub id: String,
     pub width: u32,
     pub height: u32,
-    pub rgba: Arc<[u8]>,
+    pub rgba: Arc<Vec<u8>>,
 }
 pub struct Desktop {
     listener: SeqPacket,
@@ -238,7 +238,7 @@ pub struct Desktop {
     expanded_orb: Option<String>,
     companion_hovers: BTreeMap<String, String>,
     companion_lifts: BTreeMap<String, f32>,
-    raster_cache: BTreeMap<String, VecDeque<(Value, Arc<[u8]>)>>,
+    raster_cache: BTreeMap<String, VecDeque<(Value, Arc<Vec<u8>>)>>,
     stats: Value,
 }
 fn number(v: &Value, k: &str) -> Result<u64> {

@@ -105,7 +105,7 @@ impl Drop for Eye {
 struct AtlasEntry {
     position: (u32, u32),
     size: (u32, u32),
-    pixels: Arc<[u8]>,
+    pixels: Arc<Vec<u8>>,
 }
 
 struct AtlasUpload {
@@ -190,6 +190,7 @@ pub struct Renderer {
     passthrough_active: bool,
     atlas: Option<Atlas>,
     atlas_upload: Option<AtlasUpload>,
+    retired_atlas_staging: Option<Buffer>,
     atlas_entries: std::collections::BTreeMap<String, AtlasEntry>,
     ui_uniform: Option<Buffer>,
     panel_uniforms: Vec<f32>,
@@ -268,6 +269,7 @@ impl Renderer {
             passthrough_active: false,
             atlas: None,
             atlas_upload: None,
+            retired_atlas_staging: None,
             atlas_entries: std::collections::BTreeMap::new(),
             ui_uniform: None,
             panel_uniforms: Vec::new(),
@@ -1252,7 +1254,8 @@ impl Renderer {
         }
         self.retire_mono_ns[1] = crate::timeline::now();
         self.timing.resolve();
-        if self.atlas_upload.take().is_some() {
+        if let Some(upload) = self.atlas_upload.take() {
+            self.retired_atlas_staging = upload.staging;
             self.atlas.as_mut().unwrap().initialized = true;
         }
         let readbacks = self.pending_readbacks.take().unwrap();
@@ -1785,17 +1788,33 @@ impl Renderer {
             );
         }
         if !changed.is_empty() || self.atlas.as_ref().is_none_or(|a| !a.initialized) {
-            let mut pixels = Vec::new();
+            let upload_bytes: usize = changed.iter().map(|&i| panels[i].rgba.len()).sum();
+            let staging = if upload_bytes == 0 {
+                None
+            } else {
+                // Only a fence-retired buffer can be refilled. Keep a matching
+                // allocation mapped across successive updates of the same size.
+                match self.retired_atlas_staging.take() {
+                    Some(buffer) if buffer.size == upload_bytes as u64 => Some(buffer),
+                    _ => Some(Buffer::host(
+                        self.gpu.clone(),
+                        upload_bytes as u64,
+                        vk::BufferUsageFlags::TRANSFER_SRC,
+                    )?),
+                }
+            };
+            let mut offset = 0;
             let mut copies = Vec::new();
             let mut gutters = Vec::new();
             for &i in &changed {
                 let p = &panels[i];
                 let (x, y) = packing[i];
-                let offset = pixels.len() as u64;
-                pixels.extend_from_slice(&p.rgba);
+                if let Some(staging) = &staging {
+                    staging.write_at(offset, &p.rgba)?;
+                }
                 copies.push(
                     vk::BufferImageCopy::default()
-                        .buffer_offset(offset)
+                        .buffer_offset(offset as u64)
                         .image_subresource(colour_layers())
                         .image_offset(vk::Offset3D {
                             x: x as i32,
@@ -1809,19 +1828,8 @@ impl Renderer {
                         }),
                 );
                 gutters.extend(gutter_blits(x, y, p.width, p.height));
+                offset += p.rgba.len();
             }
-            let upload_bytes = pixels.len();
-            let staging = if pixels.is_empty() {
-                None
-            } else {
-                let buffer = Buffer::host(
-                    self.gpu.clone(),
-                    upload_bytes as u64,
-                    vk::BufferUsageFlags::TRANSFER_SRC,
-                )?;
-                buffer.write(&pixels)?;
-                Some(buffer)
-            };
             // The preceding render completed before XR release. Keep this batch
             // alive through the next stereo submission and its completion fence.
             if self

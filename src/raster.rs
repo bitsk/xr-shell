@@ -518,22 +518,51 @@ impl Canvas {
                 cairo_image_surface_get_data(self.surface),
                 self.width as usize * self.height as usize * 4,
             );
-            let mut out = Vec::with_capacity(bytes.len());
-            for p in bytes.chunks_exact(4) {
-                let a = p[3] as u32;
-                for v in [p[2], p[1], p[0]] {
-                    out.push(if a == 0 {
-                        0
-                    } else {
-                        ((v as u32 * 255 + a / 2) / a).min(255) as u8
-                    });
-                }
-                out.push(p[3]);
-            }
-            out
+            straight_rgba(bytes)
         }
     }
 }
+// Cairo ARGB32 is premultiplied BGRA on our little-endian targets.
+fn straight_rgba(bgra: &[u8]) -> Vec<u8> {
+    let mut rgba = vec![0; bgra.len()];
+    for (src, dst) in bgra.chunks_exact(4).zip(rgba.chunks_exact_mut(4)) {
+        let a = src[3];
+        match a {
+            255 => dst.copy_from_slice(&[src[2], src[1], src[0], 255]),
+            0 => {}
+            _ => {
+                let a32 = u32::from(a);
+                let straight = |v: u8| ((u32::from(v) * 255 + a32 / 2) / a32).min(255) as u8;
+                dst.copy_from_slice(&[straight(src[2]), straight(src[1]), straight(src[0]), a]);
+            }
+        }
+    }
+    rgba
+}
+
+#[cfg(test)]
+#[test]
+fn straight_rgba_preserves_all_alpha_and_channel_values() {
+    let mut source = Vec::new();
+    let mut expected = Vec::new();
+    for alpha in 0..=255u32 {
+        for channel in 0..=255u8 {
+            let pixel = [channel, !channel, channel.rotate_left(1), alpha as u8];
+            source.extend_from_slice(&pixel);
+            for c in [pixel[2], pixel[1], pixel[0]] {
+                expected.push(
+                    ((u32::from(c) * 255 + alpha / 2)
+                        .checked_div(alpha)
+                        .unwrap_or(0))
+                    .min(255) as u8,
+                );
+            }
+            expected.push(alpha as u8);
+        }
+    }
+    assert_eq!(straight_rgba(&source), expected);
+}
+
 impl Drop for Canvas {
     fn drop(&mut self) {
         unsafe {

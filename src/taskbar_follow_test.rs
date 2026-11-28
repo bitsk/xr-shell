@@ -74,7 +74,7 @@ fn hover_reuses_other_rasters_without_freezing_text_or_window_updates() {
             curved: false,
         },
     );
-    let rasters = |d: &mut Desktop| -> BTreeMap<String, Arc<[u8]>> {
+    let rasters = |d: &mut Desktop| -> BTreeMap<String, Arc<Vec<u8>>> {
         d.dirty = true;
         d.panels()
             .unwrap()
