@@ -57,8 +57,9 @@ struct UsedSnapshotIds {
 impl UsedSnapshotIds {
     fn insert(&mut self, id: &str) -> bool {
         // Preserve the wire identity of noncanonical spellings such as "01".
-        let numeric = id == "0" || matches!(id.as_bytes().first(), Some(b'1'..=b'9'));
-        if let Some(value) = numeric.then(|| id.parse::<u64>().ok()).flatten() {
+        if (id == "0" || matches!(id.as_bytes().first(), Some(b'1'..=b'9')))
+            && let Ok(value) = id.parse::<u64>()
+        {
             let start = match self.ranges.range(..=value).next_back() {
                 Some((_, &end)) if value <= end => return false,
                 Some((&start, &end)) if value - end == 1 => start,

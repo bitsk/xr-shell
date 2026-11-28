@@ -28,7 +28,7 @@ fn peer(d: &Desktop, id: u64, scene: Scene) -> Peer {
             policy: scene.policy,
             rotation: scene.rotation_degrees,
         },
-        used_buffers: BTreeSet::new(),
+        used_buffers: UsedSnapshotIds::default(),
     }
 }
 fn close(a: [f32; 3], b: [f32; 3]) {
