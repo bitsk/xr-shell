@@ -1,3 +1,10 @@
+xr-shell (0.3.14) unstable; urgency=medium
+
+  * Preserve transparent spatial file ornaments and shared window controls.
+  * Keep the initial client canvas and angular text metrics at desktop spawn.
+
+ -- bits <bigbits@hackx.cc>  Sun, 29 Nov 2026 02:53:34 +0800
+
 xr-shell (0.3.13) unstable; urgency=medium
 
   * Reuse stationary panel geometry and shared mesh vertices in stereo draws.
