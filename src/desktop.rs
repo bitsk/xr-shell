@@ -10,7 +10,7 @@ use std::{
         fd::AsRawFd,
         unix::{
             fs::PermissionsExt,
-            fs::{DirBuilderExt, MetadataExt},
+            fs::{DirBuilderExt, FileExt, MetadataExt},
         },
     },
     path::{Path, PathBuf},
@@ -1158,7 +1158,14 @@ impl Desktop {
                         .checked_add(stride.checked_mul(height - 1).context("stride overflow")?)
                         .and_then(|n| n.checked_add(width * 4))
                         .context("buffer overflow")?;
-                    let fd = packet.fds[0].as_raw_fd();
+                    let snapshot = fs::File::from(
+                        packet
+                            .fds
+                            .into_iter()
+                            .next()
+                            .context("snapshot FD missing")?,
+                    );
+                    let fd = snapshot.as_raw_fd();
                     let seals = unsafe { libc::fcntl(fd, libc::F_GET_SEALS) };
                     let required = libc::F_SEAL_WRITE
                         | libc::F_SEAL_GROW
@@ -1191,18 +1198,14 @@ impl Desktop {
                             "invalid damage rect"
                         );
                     }
-                    let mut bytes = vec![0; width as usize * height as usize * 4];
-                    for y in 0..height as usize {
-                        let dst = &mut bytes[y * width as usize * 4..(y + 1) * width as usize * 4];
-                        let n = unsafe {
-                            libc::pread(
-                                fd,
-                                dst.as_mut_ptr() as *mut _,
-                                dst.len(),
-                                (offset + y as u64 * stride) as _,
-                            )
-                        };
-                        ensure!(n == dst.len() as isize, "short snapshot read");
+                    let row_bytes = width as usize * 4;
+                    let mut bytes = vec![0; row_bytes * height as usize];
+                    if stride == row_bytes as u64 {
+                        snapshot.read_exact_at(&mut bytes, offset)?;
+                    } else {
+                        for (y, row) in bytes.chunks_exact_mut(row_bytes).enumerate() {
+                            snapshot.read_exact_at(row, offset + y as u64 * stride)?;
+                        }
                     }
                     if payload["format"] == "xrgb8888" {
                         for px in bytes.chunks_exact_mut(4) {
