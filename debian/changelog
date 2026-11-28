@@ -1,3 +1,9 @@
+xr-shell (0.3.21) unstable; urgency=medium
+
+  * Write immutable pixel snapshots directly from shared rows.
+
+ -- bits <bigbits@hackx.cc>  Sun, 29 Nov 2026 05:16:10 +0800
+
 xr-shell (0.3.20) unstable; urgency=medium
 
   * Regenerate atlas mipmaps only where window and gutter pixels changed.

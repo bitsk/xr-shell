@@ -4,7 +4,6 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    ffi::CString,
     io, mem,
     os::{
         fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd},
@@ -347,31 +346,109 @@ fn one() -> f32 {
     1.0
 }
 
-pub fn sealed_snapshot(bytes: &[u8]) -> Result<OwnedFd> {
-    let name = CString::new("xr-shm-snapshot")?;
-    let fd =
-        unsafe { libc::memfd_create(name.as_ptr(), libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING) };
+/// Copy packed pixels out of a possibly padded, concurrently shared mapping.
+///
+/// # Safety
+/// For every row, `source.add(row * stride)` must address at least
+/// `row_bytes` readable bytes for the duration of this call.
+pub unsafe fn sealed_snapshot(
+    source: *const u8,
+    row_bytes: usize,
+    stride: usize,
+    rows: usize,
+) -> Result<OwnedFd> {
+    ensure!(
+        row_bytes > 0 && stride >= row_bytes && rows > 0,
+        "empty or overlapping rows"
+    );
+    let length = row_bytes.checked_mul(rows).context("snapshot too large")?;
+    let fd = unsafe {
+        libc::memfd_create(
+            c"xr-shm-snapshot".as_ptr(),
+            libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING,
+        )
+    };
     if fd < 0 {
         return Err(io::Error::last_os_error().into());
     }
     let fd = unsafe { OwnedFd::from_raw_fd(fd) };
-    let mut offset = 0;
-    while offset < bytes.len() {
-        let n = unsafe {
-            libc::write(
-                fd.as_raw_fd(),
-                bytes[offset..].as_ptr() as *const _,
-                bytes.len() - offset,
-            )
-        };
-        if n <= 0 {
-            return Err(io::Error::last_os_error().into());
+    // Pass raw addresses to the kernel: shared client pixels cannot be borrowed
+    // as an immutable Rust slice. Tight buffers use one span; for padded rows
+    // the iovecs skip client padding, including after a short write.
+    let mut copied = 0;
+    while copied < length {
+        let mut spans = [libc::iovec {
+            iov_base: std::ptr::null_mut(),
+            iov_len: 0,
+        }; 64];
+        let mut cursor = copied;
+        let mut count = 0;
+        while cursor < length && count < spans.len() {
+            let column = cursor % row_bytes;
+            let n = if stride == row_bytes {
+                length - cursor
+            } else {
+                row_bytes - column
+            };
+            let offset = (cursor / row_bytes) * stride + column;
+            spans[count] = libc::iovec {
+                iov_base: unsafe { source.add(offset) }.cast_mut().cast(),
+                iov_len: n,
+            };
+            count += 1;
+            cursor += n;
         }
-        offset += n as usize;
+        let n = unsafe { libc::writev(fd.as_raw_fd(), spans.as_ptr(), count as _) };
+        if n < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(error.into());
+        }
+        ensure!(n > 0, "short snapshot write");
+        copied += n as usize;
     }
     let seals = libc::F_SEAL_WRITE | libc::F_SEAL_GROW | libc::F_SEAL_SHRINK | libc::F_SEAL_SEAL;
     if unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_ADD_SEALS, seals) } < 0 {
         return Err(io::Error::last_os_error().into());
     }
     Ok(fd)
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+    use std::{fs::File, os::unix::fs::FileExt};
+
+    #[test]
+    fn snapshots_pack_visible_rows_and_remain_immutable_after_release() {
+        for (stride, rows) in [(20, 1), (20, 130), (28, 130)] {
+            let (row_bytes, offset) = (20, 7);
+            let mut pool = vec![0xff; offset + (rows - 1) * stride + row_bytes];
+            let mut expected = Vec::new();
+            for y in 0..rows {
+                let start = offset + y * stride;
+                let row = &mut pool[start..start + row_bytes];
+                for (x, byte) in row.iter_mut().enumerate() {
+                    *byte = (x + y) as u8;
+                }
+                expected.extend_from_slice(row);
+            }
+            let fd = unsafe { sealed_snapshot(pool.as_ptr().add(offset), row_bytes, stride, rows) }
+                .unwrap();
+            pool.fill(0);
+            let file = File::from(fd);
+            assert_eq!(file.metadata().unwrap().len(), expected.len() as u64);
+            let mut snapshot = vec![0; expected.len()];
+            file.read_exact_at(&mut snapshot, 0).unwrap();
+            assert_eq!(snapshot, expected);
+            let seals =
+                libc::F_SEAL_WRITE | libc::F_SEAL_GROW | libc::F_SEAL_SHRINK | libc::F_SEAL_SEAL;
+            assert_eq!(
+                unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GET_SEALS) },
+                seals
+            );
+        }
+    }
 }
