@@ -45,6 +45,37 @@ impl Default for Root {
         }
     }
 }
+// A snapshot ID is unique for the lifetime of its window-server connection.
+// The window server issues decimal IDs across all surfaces. Queue replacement
+// may leave gaps and different surfaces can reach the Shell out of order.
+#[derive(Default)]
+struct UsedSnapshotIds {
+    ranges: BTreeMap<u64, u64>,
+    other: BTreeSet<String>,
+}
+
+impl UsedSnapshotIds {
+    fn insert(&mut self, id: &str) -> bool {
+        // Preserve the wire identity of noncanonical spellings such as "01".
+        let numeric = id == "0" || matches!(id.as_bytes().first(), Some(b'1'..=b'9'));
+        if let Some(value) = numeric.then(|| id.parse::<u64>().ok()).flatten() {
+            let start = match self.ranges.range(..=value).next_back() {
+                Some((_, &end)) if value <= end => return false,
+                Some((&start, &end)) if value - end == 1 => start,
+                _ => value,
+            };
+            let end = value
+                .checked_add(1)
+                .and_then(|next| self.ranges.remove(&next))
+                .unwrap_or(value);
+            self.ranges.insert(start, end);
+            true
+        } else {
+            self.other.insert(id.to_owned())
+        }
+    }
+}
+
 struct Peer {
     socket: SeqPacket,
     id: u64,
@@ -55,7 +86,7 @@ struct Peer {
     nodes: BTreeMap<String, Node>,
     spawn_frames: BTreeMap<String, crate::spatial::Frame>,
     root: Root,
-    used_buffers: BTreeSet<String>,
+    used_buffers: UsedSnapshotIds,
 }
 fn message_capability(kind: &str) -> &'static str {
     match kind {
@@ -503,7 +534,7 @@ impl Desktop {
                     nodes: BTreeMap::new(),
                     spawn_frames: BTreeMap::new(),
                     root: Root::default(),
-                    used_buffers: BTreeSet::new(),
+                    used_buffers: UsedSnapshotIds::default(),
                 },
             );
             self.count("connections");
@@ -1133,17 +1164,13 @@ impl Desktop {
                 );
                 let w = self.windows.get_mut(&k).context("unknown_surface")?;
                 ensure!(w.owner == p.id, "wrong_role");
-                let buffer = payload["buffer_id"]
-                    .as_str()
-                    .context("buffer id missing")?
-                    .to_owned();
+                let buffer = payload["buffer_id"].as_str().context("buffer id missing")?;
                 let frame = number(payload, "frame_id")?;
                 ensure!(
-                    !p.used_buffers.contains(&buffer),
+                    p.used_buffers.insert(buffer),
                     "invalid_buffer: reused snapshot"
                 );
                 if frame <= w.frame {
-                    p.used_buffers.insert(buffer.clone());
                     p.send(&self.session,"BufferRelease",request,json!({"window_server_generation":p.generation,"surface_id":payload["surface_id"],"buffer_id":buffer,"frame_id":frame.to_string(),"status":"rejected"}))?;
                     self.count("buffer_releases");
                     bail!("invalid_buffer: non-monotonic frame");
@@ -1247,7 +1274,6 @@ impl Desktop {
                     }
                     Ok((width as u32, height as u32, PanelPixels::Owned(bytes)))
                 })();
-                p.used_buffers.insert(buffer.clone());
 
                 let release = if result.is_ok() {
                     "consumed"
@@ -2352,3 +2378,26 @@ mod taskbar_follow_test;
 #[path = "surface_interaction.rs"]
 mod surface_interaction;
 use surface_interaction::{SurfaceClick, SurfacePress};
+
+#[test]
+fn snapshot_ids_keep_exact_identity_across_gaps_and_reordering() {
+    let mut ids = UsedSnapshotIds::default();
+    for id in [2, 6, 4, 5, 1, 3, 0, u64::MAX, u64::MAX - 1] {
+        assert!(ids.insert(&id.to_string()));
+    }
+    assert_eq!(
+        ids.ranges,
+        BTreeMap::from([(0, 6), (u64::MAX - 1, u64::MAX)])
+    );
+    for id in ["0", "2", "6", "18446744073709551615"] {
+        assert!(!ids.insert(id));
+    }
+    for id in ["01", "+1", "18446744073709551616", "buffer", ""] {
+        assert!(ids.insert(id));
+        assert!(!ids.insert(id));
+    }
+    for id in 7..100_000 {
+        assert!(ids.insert(&id.to_string()));
+    }
+    assert_eq!(ids.ranges.len(), 2);
+}

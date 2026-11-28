@@ -1,3 +1,9 @@
+xr-shell (0.3.23) unstable; urgency=medium
+
+  * Track used frame snapshot identifiers in compact numeric ranges.
+
+ -- bits <bigbits@hackx.cc>  Sun, 29 Nov 2026 05:34:37 +0800
+
 xr-shell (0.3.22) unstable; urgency=medium
 
   * Expose the component socket for event-driven transport.
