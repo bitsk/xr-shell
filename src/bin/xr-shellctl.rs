@@ -40,6 +40,8 @@ fn main() -> Result<()> {
     let required =
         if ["DebugInput", "GetScene", "GetLayout"].contains(&kind.as_str()) || click.is_some() {
             vec!["core.v1", "debug.v1"]
+        } else if kind == "ApplicationFeedback" {
+            vec!["core.v1", "window.v1"]
         } else {
             vec!["core.v1", "snapshot.v1"]
         };

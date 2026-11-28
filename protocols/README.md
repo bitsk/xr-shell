@@ -77,6 +77,12 @@ The implementation also defines these explicit extensions:
   `origin_component_id` and `origin_request_id`; success means the operation
   was accepted by that service, not that an application or physical display
   has passed acceptance. Window/task state still comes from actual surfaces.
+- `window.v1`: `ApplicationFeedback{app_id,kind:hover|context}` returns
+  `RequestResult{routed}`. Only the acknowledged focused application's latest
+  controller pointer can receive it; mouse, optical hands, stale pointers and
+  focus changes cannot replay controller feedback. Shell coalesces one pending
+  pulse per source, expires it after 100ms, and owns the OpenXR haptic action.
+  Clients use the installed `xr-shellctl` interface without accessing hardware.
 - `workspace.v1`: `WorkspaceIntent{workspace:0..3}` changes Shell visibility
   and focus; `WorkspaceApplied` and snapshots return authoritative state.
 - `system.v1`: `SystemState` is published by the system adapter. `KeyIntent`

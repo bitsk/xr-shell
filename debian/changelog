@@ -1,3 +1,9 @@
+xr-shell (0.3.15) unstable; urgency=medium
+
+  * Route focused application feedback to its active controller source.
+
+ -- bits <bigbits@hackx.cc>  Sun, 29 Nov 2026 03:12:58 +0800
+
 xr-shell (0.3.14) unstable; urgency=medium
 
   * Preserve transparent spatial file ornaments and shared window controls.

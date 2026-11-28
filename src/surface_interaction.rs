@@ -86,8 +86,11 @@ impl Desktop {
         source: &str,
         button: u32,
     ) -> Result<()> {
+        self.surface_feedback_source = Some((key.to_owned(), source.to_owned(), Instant::now()));
         if phase == "press" {
             self.set_focus(Some(key.to_owned()))?;
+            self.surface_feedback_source =
+                Some((key.to_owned(), source.to_owned(), Instant::now()));
             // Ignore a refused capture (single legacy seat arbitration).
             if !self.captures.contains_key(source) {
                 return Ok(());

@@ -764,7 +764,10 @@ impl Input {
             } else {
                 None
             };
-            if let Some((amplitude, milliseconds)) = pulse.filter(|_| !self.optical_hands[hand]) {
+            let client_pulse = desktop.take_application_feedback(SOURCES[hand]);
+            if let Some((amplitude, milliseconds)) =
+                pulse.or(client_pulse).filter(|_| !self.optical_hands[hand])
+            {
                 let vibration = xr::HapticVibration::new()
                     .amplitude(amplitude)
                     .frequency(xr::FREQUENCY_UNSPECIFIED)

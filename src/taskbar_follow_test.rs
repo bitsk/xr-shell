@@ -771,3 +771,70 @@ fn windowless_files_preserves_transparency_and_shared_curved_controls() {
     drop(d);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn application_feedback_follows_focused_controller_and_expires_on_cancel() {
+    let dir = std::env::temp_dir().join(format!(
+        "xr-feedback-{}-{}",
+        std::process::id(),
+        monotonic()
+    ));
+    let mut d = Desktop::new(&dir.join("shell.sock"), true).unwrap();
+    d.windows.insert(
+        "test:1".into(),
+        Window {
+            owner: 1,
+            state: json!({"app_id":"org.openkylin.XRFiles","role":"toplevel"}),
+            width: 0,
+            height: 0,
+            pixels: Vec::new(),
+            position: [0.; 3],
+            rotation: [0.; 3],
+            placed: false,
+            size: [1.; 2],
+            frame: 0,
+            minimized: false,
+            curved: false,
+        },
+    );
+    d.focus = Some("test:1".into());
+    d.focus_applied = true;
+    d.surface_feedback_source = Some((
+        "test:1".into(),
+        "controller_ray:right".into(),
+        Instant::now(),
+    ));
+    assert!(!d.queue_application_feedback("other.app", "hover").unwrap());
+    assert!(
+        d.queue_application_feedback("org.openkylin.XRFiles", "hover")
+            .unwrap()
+    );
+    assert_eq!(d.take_application_feedback("controller_ray:left"), None);
+    assert_eq!(
+        d.take_application_feedback("controller_ray:right"),
+        Some((0.12, 7))
+    );
+    assert_eq!(d.take_application_feedback("controller_ray:right"), None);
+    assert!(
+        d.queue_application_feedback("org.openkylin.XRFiles", "context")
+            .unwrap()
+    );
+    d.cancel_source("controller_ray:right", "source changed");
+    assert_eq!(d.take_application_feedback("controller_ray:right"), None);
+    d.surface_feedback_source = Some(("test:1".into(), "mouse".into(), Instant::now()));
+    assert!(
+        !d.queue_application_feedback("org.openkylin.XRFiles", "hover")
+            .unwrap()
+    );
+    d.surface_feedback_source = Some((
+        "test:1".into(),
+        "controller_ray:left".into(),
+        Instant::now() - Duration::from_secs(1),
+    ));
+    assert!(
+        !d.queue_application_feedback("org.openkylin.XRFiles", "hover")
+            .unwrap()
+    );
+    drop(d);
+    std::fs::remove_dir_all(dir).unwrap();
+}

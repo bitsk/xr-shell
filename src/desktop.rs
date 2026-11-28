@@ -66,7 +66,7 @@ fn message_capability(kind: &str) -> &'static str {
         "InputEvent" => "input.v1",
         "ShmBufferCommit" | "BufferRelease" => "shm.v1",
         "FocusChanged" | "FocusApplied" | "SurfaceInput" => "focus.v1",
-        "WindowIntent" | "RequestResult" => "window.v1",
+        "WindowIntent" | "RequestResult" | "ApplicationFeedback" => "window.v1",
         "TaskbarIntent" | "TaskbarApplied" => "taskbar.v1",
         "ComponentIntent" | "ComponentCommand" | "SystemState" | "TextCommit" | "KeyIntent" => {
             "system.v1"
@@ -222,6 +222,8 @@ pub struct Desktop {
     state_dirty: bool,
     pending_pointer: Option<Value>,
     pending_scroll: Option<Value>,
+    surface_feedback_source: Option<(String, String, Instant)>,
+    application_feedback: BTreeMap<String, (Instant, f32, i64)>,
     last_clicks: BTreeMap<String, SurfaceClick>,
     last_page: BTreeMap<String, Instant>,
     pointer_ray: Option<[f32; 3]>,
@@ -334,6 +336,8 @@ impl Desktop {
             state_dirty: false,
             pending_pointer: None,
             pending_scroll: None,
+            surface_feedback_source: None,
+            application_feedback: BTreeMap::new(),
             last_clicks: BTreeMap::new(),
             last_page: BTreeMap::new(),
             pointer_ray: None,
@@ -1318,6 +1322,18 @@ impl Desktop {
                     json!({"workspace":workspace}),
                 )?;
             }
+            "ApplicationFeedback" => {
+                ensure!(p.role == "system_ui", "wrong_role");
+                let app_id = payload["app_id"].as_str().context("app id missing")?;
+                let kind = payload["kind"].as_str().context("feedback kind missing")?;
+                let routed = self.queue_application_feedback(app_id, kind)?;
+                p.send(
+                    &self.session,
+                    "RequestResult",
+                    request,
+                    json!({"routed":routed}),
+                )?;
+            }
             "GetClipboard" => {
                 p.send(
                     &self.session,
@@ -1445,6 +1461,8 @@ impl Desktop {
             return Ok(());
         }
         if self.focus != k {
+            self.application_feedback.clear();
+            self.surface_feedback_source = None;
             self.last_clicks.clear();
             let sources: Vec<_> = self
                 .captures
@@ -1487,6 +1505,43 @@ impl Desktop {
             self.to_role("window_server", "FocusChanged", payload)
         }
     }
+    fn queue_application_feedback(&mut self, app_id: &str, kind: &str) -> Result<bool> {
+        let (amplitude, milliseconds) = match kind {
+            "hover" => (0.12, 7),
+            "context" => (0.45, 18),
+            _ => bail!("unsupported application feedback"),
+        };
+        let Some(key) = self.focus.as_ref() else {
+            return Ok(false);
+        };
+        let Some((surface, source, at)) = self.surface_feedback_source.as_ref() else {
+            return Ok(false);
+        };
+        if !self.focus_applied
+            || surface != key
+            || !self
+                .windows
+                .get(key)
+                .is_some_and(|w| w.state["app_id"] == app_id)
+            || !["controller_ray:left", "controller_ray:right"].contains(&source.as_str())
+            || at.elapsed() > Duration::from_millis(250)
+        {
+            return Ok(false);
+        }
+        self.application_feedback
+            .insert(source.clone(), (Instant::now(), amplitude, milliseconds));
+        self.count("application_feedback_routed");
+        Ok(true)
+    }
+
+    pub fn take_application_feedback(&mut self, source: &str) -> Option<(f32, i64)> {
+        self.application_feedback
+            .remove(source)
+            .and_then(|(at, amplitude, ms)| {
+                (at.elapsed() <= Duration::from_millis(100)).then_some((amplitude, ms))
+            })
+    }
+
     fn surface_input(&self, mut payload: Value) -> Result<()> {
         ensure!(
             self.focus_applied,
@@ -1589,6 +1644,8 @@ impl Desktop {
         }
     }
     fn cancel(&mut self, reason: &str) {
+        self.application_feedback.clear();
+        self.surface_feedback_source = None;
         self.last_clicks.clear();
         self.pending_scroll = None;
         let mut originals = BTreeMap::new();
@@ -1617,6 +1674,14 @@ impl Desktop {
         self.companion_hovers.clear();
     }
     fn cancel_source(&mut self, source: &str, reason: &str) {
+        self.application_feedback.remove(source);
+        if self
+            .surface_feedback_source
+            .as_ref()
+            .is_some_and(|(_, active, _)| active == source)
+        {
+            self.surface_feedback_source = None;
+        }
         self.last_clicks.remove(source);
         if let Some(c) = self.captures.remove(source) {
             if c.surface.is_some() {
