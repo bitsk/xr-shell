@@ -64,7 +64,7 @@ fn hover_reuses_other_rasters_without_freezing_text_or_window_updates() {
             state: json!({"role":"toplevel","workspace":0}),
             width: 32,
             height: 32,
-            pixels: vec![255; 32 * 32 * 4],
+            pixels: Arc::new(vec![255; 32 * 32 * 4]),
             position: [0., 1.5, -1.5],
             rotation: [0.; 3],
             placed: true,
@@ -81,12 +81,16 @@ fn hover_reuses_other_rasters_without_freezing_text_or_window_updates() {
             .unwrap()
             .into_iter()
             .map(|p| {
-                assert_eq!(p.rgba.len(), (p.width * p.height * 4) as usize);
-                (p.id, p.rgba)
+                assert_eq!(p.bgra.len(), (p.width * p.height * 4) as usize);
+                (p.id, p.bgra)
             })
             .collect()
     };
     let normal = rasters(&mut d);
+    assert!(Arc::ptr_eq(
+        &normal["window:test:1"],
+        &d.windows["test:1"].pixels
+    ));
     d.hovers.insert("regression".into(), (1, "a".into()));
     let hover = rasters(&mut d);
     for (id, pixels) in &normal {
@@ -127,7 +131,7 @@ fn hover_reuses_other_rasters_without_freezing_text_or_window_updates() {
         .unwrap()
         .text = "updated".into();
     d.windows.get_mut("test:1").unwrap().frame += 1;
-    d.windows.get_mut("test:1").unwrap().pixels.fill(128);
+    Arc::make_mut(&mut d.windows.get_mut("test:1").unwrap().pixels).fill(128);
     let updated = rasters(&mut d);
     assert!(!Arc::ptr_eq(&updated["node:1:b"], &normal["node:1:b"]));
     assert!(!Arc::ptr_eq(
@@ -377,7 +381,7 @@ fn interaction_desktop() -> Desktop {
         vec!["focus.v1".into(), "window.v1".into()],
     ));
     for (key, x, id) in [("test:1", 0., "1"), ("test:2", 1.2, "2")] {
-        d.windows.insert(key.into(),Window {owner:9,state:json!({"role":"toplevel","workspace":0,"width":800,"height":600,"surface_id":id,"window_server_generation":"test"}),width:800,height:600,pixels:vec![255;800*600*4],position:[x,1.5,-1.5],rotation:[0.;3],placed:true,size:[0.8,0.6],frame:1,minimized:false,curved:false});
+        d.windows.insert(key.into(),Window {owner:9,state:json!({"role":"toplevel","workspace":0,"width":800,"height":600,"surface_id":id,"window_server_generation":"test"}),width:800,height:600,pixels:Arc::new(vec![255;800*600*4]),position:[x,1.5,-1.5],rotation:[0.;3],placed:true,size:[0.8,0.6],frame:1,minimized:false,curved:false});
     }
     d.focus = Some("test:1".into());
     d.focus_applied = true;
@@ -725,7 +729,7 @@ fn windowless_files_preserves_transparency_and_shared_curved_controls() {
         state: json!({"app_id":"org.openkylin.XRFiles","role":"toplevel","workspace":0,"mapped":true,"width":1600,"height":900}),
         width: 1600,
         height: 900,
-        pixels: vec![0; 1600 * 900 * 4],
+        pixels: Arc::new(vec![0; 1600 * 900 * 4]),
         position: [0., 1.6, -1.8],
         rotation: [0.; 3],
         placed: true,
@@ -787,7 +791,7 @@ fn application_feedback_follows_focused_controller_and_expires_on_cancel() {
             state: json!({"app_id":"org.openkylin.XRFiles","role":"toplevel"}),
             width: 0,
             height: 0,
-            pixels: Vec::new(),
+            pixels: Arc::default(),
             position: [0.; 3],
             rotation: [0.; 3],
             placed: false,

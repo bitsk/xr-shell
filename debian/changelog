@@ -1,3 +1,9 @@
+xr-shell (0.3.18) unstable; urgency=medium
+
+  * Sample native premultiplied window pixels directly in the spatial atlas.
+
+ -- bits <bigbits@hackx.cc>  Sun, 29 Nov 2026 04:04:48 +0800
+
 xr-shell (0.3.17) unstable; urgency=medium
 
   * Skip redundant window pixel conversions and reuse completed atlas uploads.

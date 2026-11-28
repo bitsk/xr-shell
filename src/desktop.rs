@@ -109,7 +109,7 @@ struct Window {
     state: Value,
     width: u32,
     height: u32,
-    pixels: Vec<u8>,
+    pixels: Arc<Vec<u8>>,
     position: [f32; 3],
     rotation: [f32; 3],
     placed: bool,
@@ -191,7 +191,7 @@ pub struct Panel {
     pub id: String,
     pub width: u32,
     pub height: u32,
-    pub rgba: Arc<Vec<u8>>,
+    pub bgra: Arc<Vec<u8>>,
 }
 pub struct Desktop {
     listener: SeqPacket,
@@ -1048,7 +1048,7 @@ impl Desktop {
                             state,
                             width: 0,
                             height: 0,
-                            pixels: Vec::new(),
+                            pixels: Arc::default(),
                             position: [0.; 3],
                             rotation: [0.; 3],
                             placed: false,
@@ -1227,7 +1227,7 @@ impl Desktop {
                 let w = self.windows.get_mut(&k).unwrap();
                 w.width = width;
                 w.height = height;
-                w.pixels = bytes;
+                w.pixels = Arc::new(bytes);
                 w.frame = frame;
                 let logical_width = w.state["width"].as_f64().unwrap_or(width as f64) as f32;
                 let logical_height = w.state["height"].as_f64().unwrap_or(height as f64) as f32;

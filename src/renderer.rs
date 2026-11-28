@@ -1552,6 +1552,13 @@ impl Atlas {
             a.view = d.create_image_view(
                 &vk::ImageViewCreateInfo::default()
                     .image(a.image)
+                    // Both Wayland and Cairo supply premultiplied BGRA. Swizzle
+                    // the sampled view, including mip levels, instead of each pixel.
+                    .components(vk::ComponentMapping {
+                        r: vk::ComponentSwizzle::B,
+                        b: vk::ComponentSwizzle::R,
+                        ..Default::default()
+                    })
                     .view_type(vk::ImageViewType::TYPE_2D)
                     .format(vk::Format::R8G8B8A8_SRGB)
                     .subresource_range(colour_range().level_count(mip_count(width, height))),
@@ -1771,7 +1778,7 @@ impl Renderer {
                     || self
                         .atlas_entries
                         .get(&p.id)
-                        .is_none_or(|e| !Arc::ptr_eq(&e.pixels, &p.rgba)))
+                        .is_none_or(|e| !Arc::ptr_eq(&e.pixels, &p.bgra)))
                 .then_some(i)
             })
             .collect();
@@ -1788,7 +1795,7 @@ impl Renderer {
             );
         }
         if !changed.is_empty() || self.atlas.as_ref().is_none_or(|a| !a.initialized) {
-            let upload_bytes: usize = changed.iter().map(|&i| panels[i].rgba.len()).sum();
+            let upload_bytes: usize = changed.iter().map(|&i| panels[i].bgra.len()).sum();
             let staging = if upload_bytes == 0 {
                 None
             } else {
@@ -1810,7 +1817,7 @@ impl Renderer {
                 let p = &panels[i];
                 let (x, y) = packing[i];
                 if let Some(staging) = &staging {
-                    staging.write_at(offset, &p.rgba)?;
+                    staging.write_at(offset, &p.bgra)?;
                 }
                 copies.push(
                     vk::BufferImageCopy::default()
@@ -1828,7 +1835,7 @@ impl Renderer {
                         }),
                 );
                 gutters.extend(gutter_blits(x, y, p.width, p.height));
-                offset += p.rgba.len();
+                offset += p.bgra.len();
             }
             // The preceding render completed before XR release. Keep this batch
             // alive through the next stereo submission and its completion fence.
@@ -1864,7 +1871,7 @@ impl Renderer {
                     AtlasEntry {
                         position,
                         size: (p.width, p.height),
-                        pixels: p.rgba.clone(),
+                        pixels: p.bgra.clone(),
                     },
                 )
             })

@@ -614,6 +614,21 @@ impl Desktop {
         let mut hits = 0usize;
         let mut misses = 0usize;
         for draw in draws {
+            if let Source::Window(k) = &draw.source {
+                let w = &self.windows[k];
+                let (width, height) = raster_size(&draw);
+                if (w.width, w.height) == (width, height) {
+                    // The spatial shader clips the rounded outline. A native-size
+                    // window already owns exactly the pixels the atlas needs.
+                    panels.push(Panel {
+                        id: draw.id,
+                        width,
+                        height,
+                        bgra: w.pixels.clone(),
+                    });
+                    continue;
+                }
+            }
             let key = self.raster_key(&draw);
             if let Some(pixels) = self
                 .raster_cache
@@ -626,7 +641,7 @@ impl Desktop {
                     id: draw.id,
                     width,
                     height,
-                    rgba: pixels,
+                    bgra: pixels,
                 });
                 hits += 1;
                 continue;
@@ -698,7 +713,7 @@ impl Desktop {
                     canvas.symbolic([5., 5., 22., 22.], icon, theme.colour("foreground"));
                 }
             }
-            let pixels = Arc::new(canvas.rgba());
+            let pixels = Arc::new(canvas.premultiplied_bgra());
             let variants = if matches!(&draw.source, Source::Node(id,node) if ["Button","Slider"].contains(&self.peers[id].nodes[node].kind.as_str()))
             {
                 3
@@ -714,7 +729,7 @@ impl Desktop {
                 id: draw.id,
                 width: canvas.width,
                 height: canvas.height,
-                rgba: pixels,
+                bgra: pixels,
             });
         }
         let elapsed = started.elapsed();
