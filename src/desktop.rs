@@ -109,7 +109,7 @@ struct Window {
     state: Value,
     width: u32,
     height: u32,
-    pixels: Arc<Vec<u8>>,
+    pixels: Arc<PanelPixels>,
     position: [f32; 3],
     rotation: [f32; 3],
     placed: bool,
@@ -186,12 +186,30 @@ struct Capture {
     start: [f32; 2],
     position: [f32; 3],
 }
+pub enum PanelPixels {
+    Owned(Vec<u8>),
+    Sealed(memmap2::Mmap),
+}
+impl std::ops::Deref for PanelPixels {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Owned(bytes) => bytes,
+            Self::Sealed(mapping) => mapping,
+        }
+    }
+}
+impl Default for PanelPixels {
+    fn default() -> Self {
+        Self::Owned(Vec::new())
+    }
+}
 #[derive(Clone)]
 pub struct Panel {
     pub id: String,
     pub width: u32,
     pub height: u32,
-    pub bgra: Arc<Vec<u8>>,
+    pub bgra: Arc<PanelPixels>,
 }
 pub struct Desktop {
     listener: SeqPacket,
@@ -238,7 +256,7 @@ pub struct Desktop {
     expanded_orb: Option<String>,
     companion_hovers: BTreeMap<String, String>,
     companion_lifts: BTreeMap<String, f32>,
-    raster_cache: BTreeMap<String, VecDeque<(Value, Arc<Vec<u8>>)>>,
+    raster_cache: BTreeMap<String, VecDeque<(Value, Arc<PanelPixels>)>>,
     stats: Value,
 }
 fn number(v: &Value, k: &str) -> Result<u64> {
@@ -1130,7 +1148,7 @@ impl Desktop {
                     self.count("buffer_releases");
                     bail!("invalid_buffer: non-monotonic frame");
                 }
-                let result = (|| -> Result<(u32, u32, Vec<u8>)> {
+                let result = (|| -> Result<(u32, u32, PanelPixels)> {
                     let width = payload["width_px"].as_u64().context("width missing")?;
                     let height = payload["height_px"].as_u64().context("height missing")?;
                     let stride = payload["stride_bytes"].as_u64().context("stride missing")?;
@@ -1199,7 +1217,22 @@ impl Desktop {
                         );
                     }
                     let row_bytes = width as usize * 4;
-                    let mut bytes = vec![0; row_bytes * height as usize];
+                    let size = row_bytes * height as usize;
+                    if stride == row_bytes as u64 && payload["format"] == "argb8888" {
+                        // The write/grow/shrink seals and extent were checked above.
+                        // The mapping retains immutable storage after BufferRelease
+                        // and after the sender closes its descriptor.
+                        let mapping = unsafe {
+                            memmap2::MmapOptions::new()
+                                .offset(offset)
+                                .len(size)
+                                .map(&snapshot)
+                        };
+                        if let Ok(mapping) = mapping {
+                            return Ok((width as u32, height as u32, PanelPixels::Sealed(mapping)));
+                        }
+                    }
+                    let mut bytes = vec![0; size];
                     if stride == row_bytes as u64 {
                         snapshot.read_exact_at(&mut bytes, offset)?;
                     } else {
@@ -1212,7 +1245,7 @@ impl Desktop {
                             px[3] = 255;
                         }
                     }
-                    Ok((width as u32, height as u32, bytes))
+                    Ok((width as u32, height as u32, PanelPixels::Owned(bytes)))
                 })();
                 p.used_buffers.insert(buffer.clone());
 

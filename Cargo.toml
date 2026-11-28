@@ -1,6 +1,6 @@
 [package]
 name = "xr-shell"
-version = "0.3.18"
+version = "0.3.19"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Rust OpenXR spatial shell for UKUI XR"
@@ -12,6 +12,7 @@ members = ["protocols"]
 xr-shell-protocols = { path = "protocols" }
 xr-spatial-kit = { version = "=0.2.6", path = "../xr-spatial-kit" }
 libc = "0.2"
+memmap2 = "0.9"
 anyhow = "1"
 ash = { version = "0.38", default-features = false, features = ["loaded", "debug", "std"] }
 openxr = "=0.22.0"

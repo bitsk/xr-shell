@@ -105,7 +105,7 @@ impl Drop for Eye {
 struct AtlasEntry {
     position: (u32, u32),
     size: (u32, u32),
-    pixels: Arc<Vec<u8>>,
+    pixels: Arc<crate::desktop::PanelPixels>,
 }
 
 struct AtlasUpload {
