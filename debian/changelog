@@ -1,3 +1,9 @@
+xr-shell (0.3.24) unstable; urgency=medium
+
+  * Reuse prepared panel layout for native window content updates.
+
+ -- bits <bigbits@hackx.cc>  Sun, 29 Nov 2026 09:04:13 +0800
+
 xr-shell (0.3.23) unstable; urgency=medium
 
   * Track used frame snapshot identifiers in compact numeric ranges.

@@ -269,6 +269,9 @@ pub struct Desktop {
     event: u64,
     debug: bool,
     dirty: bool,
+    prepared_panels: Vec<Panel>,
+    native_window_panels: BTreeMap<String, usize>,
+    panel_pixels_changed: bool,
     state_dirty: bool,
     pending_pointer: Option<Value>,
     pending_scroll: Option<Value>,
@@ -331,6 +334,25 @@ fn monotonic() -> u64 {
     (ts.tv_sec as u64) * 1_000_000_000 + ts.tv_nsec as u64
 }
 impl Desktop {
+    fn refresh_window_panel(&mut self, key: &str, size_changed: bool) {
+        // A native-size window with no dependent preview can replace its raster
+        // without rebuilding peer nodes or recomputing spatial geometry.
+        let window = &self.windows[key];
+        if !self.dirty && !size_changed {
+            if let Some(panel) = self
+                .native_window_panels
+                .get(key)
+                .map(|&index| &mut self.prepared_panels[index])
+                .filter(|p| (p.width, p.height) == (window.width, window.height))
+            {
+                panel.bgra = window.pixels.clone();
+                self.panel_pixels_changed = true;
+                return;
+            }
+        }
+        self.dirty = true;
+    }
+
     pub fn new(path: &Path, debug: bool) -> Result<Self> {
         let dir = path.parent().context("component socket needs parent")?;
         if !dir.exists() {
@@ -383,6 +405,9 @@ impl Desktop {
             spatial_fast_path: true,
             debug,
             dirty: true,
+            prepared_panels: Vec::new(),
+            native_window_panels: BTreeMap::new(),
+            panel_pixels_changed: false,
             state_dirty: false,
             pending_pointer: None,
             pending_scroll: None,
@@ -1285,6 +1310,7 @@ impl Desktop {
                 self.count("buffer_releases");
                 let (width, height, bytes) = result?;
                 let w = self.windows.get_mut(&k).unwrap();
+                let previous_size = w.size;
                 w.width = width;
                 w.height = height;
                 w.pixels = Arc::new(bytes);
@@ -1298,7 +1324,8 @@ impl Desktop {
                 {
                     w.size[1] = w.size[0] * logical_height / logical_width.max(1.);
                 }
-                self.dirty = true;
+                let size_changed = w.size != previous_size;
+                self.refresh_window_panel(&k, size_changed);
                 self.count("shm_commits");
             }
             "WindowIntent" => {

@@ -691,8 +691,8 @@ fn frame_loop(
             // Preparing here and again after a hover change forced a complete
             // replacement upload for the still-pending atlas batch.
             if !d.spatial_fast_path {
-                if let Some(panels) = d.panels()? {
-                    renderer.update_panels(&panels)?;
+                if let Some((panels, _)) = d.panels()? {
+                    renderer.update_panels(panels)?;
                 }
             }
         }
@@ -881,9 +881,9 @@ fn frame_loop(
         input_times[1] = timeline::now();
         if let Some(d) = desktop.as_mut() {
             geometry_changed |= d.animate(dt);
-            if let Some(panels) = d.panels()? {
-                renderer.update_panels(&panels)?;
-                geometry_changed = true;
+            if let Some((panels, layout_changed)) = d.panels()? {
+                renderer.update_panels(panels)?;
+                geometry_changed |= layout_changed;
             }
             input_times[2] = timeline::now();
             let poses = (geometry_changed || !d.spatial_fast_path).then(|| d.panel_poses());

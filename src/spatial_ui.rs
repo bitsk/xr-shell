@@ -600,14 +600,18 @@ impl Desktop {
         };
         json!([draw.frame.logical, state])
     }
-    pub fn panels(&mut self) -> Result<Option<Vec<Panel>>> {
+    pub fn panels(&mut self) -> Result<Option<(&[Panel], bool)>> {
         if !self.dirty {
-            return Ok(None);
+            return Ok(std::mem::take(&mut self.panel_pixels_changed)
+                .then_some((&self.prepared_panels, false)));
         }
         self.dirty = false;
+        self.panel_pixels_changed = false;
+        self.native_window_panels.clear();
         let started = std::time::Instant::now();
         let theme = ukui_theme();
-        let mut panels = Vec::new();
+        let mut panels = std::mem::take(&mut self.prepared_panels);
+        panels.clear();
         let draws = self.draws();
         let live: BTreeSet<_> = draws.iter().map(|d| d.id.clone()).collect();
         self.raster_cache.retain(|id, _| live.contains(id));
@@ -618,6 +622,7 @@ impl Desktop {
                 let w = &self.windows[k];
                 let (width, height) = raster_size(&draw);
                 if (w.width, w.height) == (width, height) {
+                    self.native_window_panels.insert(k.clone(), panels.len());
                     // The spatial shader clips the rounded outline. A native-size
                     // window already owns exactly the pixels the atlas needs.
                     panels.push(Panel {
@@ -741,7 +746,18 @@ impl Desktop {
             );
         }
         ensure!(panels.len() <= 2048, "draw limit exceeded");
-        Ok(Some(panels))
+        // Embedded SurfaceReference nodes bake a separate scaled image. Keep the
+        // full raster path for their source windows, including offscreen references.
+        for node in self.peers.values().flat_map(|peer| peer.nodes.values()) {
+            if node.kind == "SurfaceReference" {
+                self.native_window_panels.remove(&format!(
+                    "{}:{}",
+                    node.window_server_generation, node.surface_id
+                ));
+            }
+        }
+        self.prepared_panels = panels;
+        Ok(Some((&self.prepared_panels, true)))
     }
     pub fn panel_poses(&self) -> Vec<Geometry> {
         let theme = ukui_theme();

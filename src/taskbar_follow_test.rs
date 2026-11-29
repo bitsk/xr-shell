@@ -74,12 +74,31 @@ fn hover_reuses_other_rasters_without_freezing_text_or_window_updates() {
             curved: false,
         },
     );
+    assert!(d.panels().unwrap().unwrap().1);
+    let next_pixels = Arc::new(PanelPixels::Owned(vec![37; 32 * 32 * 4]));
+    d.windows.get_mut("test:1").unwrap().pixels = next_pixels.clone();
+    d.refresh_window_panel("test:1", false);
+    let (updated, layout_changed) = d.panels().unwrap().unwrap();
+    assert!(!layout_changed);
+    assert!(Arc::ptr_eq(
+        &updated
+            .iter()
+            .find(|p| p.id == "window:test:1")
+            .unwrap()
+            .bgra,
+        &next_pixels
+    ));
+    assert!(d.panels().unwrap().is_none());
+    d.refresh_window_panel("test:1", true);
+    assert!(d.panels().unwrap().unwrap().1);
     let rasters = |d: &mut Desktop| -> BTreeMap<String, Arc<PanelPixels>> {
         d.dirty = true;
         d.panels()
             .unwrap()
             .unwrap()
-            .into_iter()
+            .0
+            .iter()
+            .cloned()
             .map(|p| {
                 assert_eq!(p.bgra.len(), (p.width * p.height * 4) as usize);
                 (p.id, p.bgra)
