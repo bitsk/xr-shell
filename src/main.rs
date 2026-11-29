@@ -332,6 +332,7 @@ fn run(options: &Options, summary: &mut Summary) -> Result<()> {
     let foreground = env::var_os("XR_SHELL_FOREGROUND_DIR")
         .filter(|_| options.components)
         .map(PathBuf::from);
+    let mut meshes = Default::default();
     let mut desktop = None;
     let mut desktop_origin = None;
     let started = Instant::now();
@@ -340,6 +341,7 @@ fn run(options: &Options, summary: &mut Summary) -> Result<()> {
             options,
             summary,
             &environment,
+            &mut meshes,
             &quit,
             &mut desktop,
             foreground.as_deref(),
@@ -390,6 +392,7 @@ fn render_session(
     options: &Options,
     summary: &mut Summary,
     environment: &Environment,
+    meshes: &mut [controller_model::MeshCache; 2],
     quit: &AtomicBool,
     desktop: &mut Option<desktop::Desktop>,
     foreground: Option<&Path>,
@@ -491,8 +494,15 @@ fn render_session(
     };
     summary.initialization_stage = Some("renderer");
     eprintln!("XR_INIT_STAGE=renderer STATUS=begin");
-    let mut renderer = Renderer::new(gpu.clone(), &session, &config, environment, options.scale)
-        .context("initialize Vulkan renderer and OpenXR eye swapchains")?;
+    let mut renderer = Renderer::new(
+        gpu.clone(),
+        &session,
+        &config,
+        environment,
+        meshes,
+        options.scale,
+    )
+    .context("initialize Vulkan renderer and OpenXR eye swapchains")?;
     eprintln!("XR_INIT_STAGE=renderer STATUS=complete");
     renderer.set_ui_anchor(summary.ui_anchor.offset());
     summary.initialization_stage = Some("desktop");

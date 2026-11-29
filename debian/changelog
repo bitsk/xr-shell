@@ -1,3 +1,9 @@
+xr-shell (0.3.28) unstable; urgency=medium
+
+  * Reuse parsed controller vertices across XR session handoffs.
+
+ -- bits <bigbits@hackx.cc>  Sun, 29 Nov 2026 13:33:03 +0800
+
 xr-shell (0.3.27) unstable; urgency=medium
 
   * Retain atlas coordinates and bindings for pixel-only window updates.

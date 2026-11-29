@@ -10,6 +10,7 @@ use openxr as xr;
 use serde::Deserialize;
 use std::{
     io::{BufReader, Cursor},
+    os::unix::fs::MetadataExt,
     path::Path,
     rc::Rc,
 };
@@ -17,6 +18,48 @@ use std::{
 #[derive(Deserialize)]
 struct Mesh {
     vertices: Vec<[f32; 8]>,
+}
+
+#[derive(Default)]
+pub struct MeshCache {
+    entry: Option<(std::fs::Metadata, Rc<Mesh>)>,
+}
+
+impl MeshCache {
+    fn load(&mut self, path: &Path) -> Result<Rc<Mesh>> {
+        if let Some((cached, mesh)) = &self.entry {
+            let current = std::fs::metadata(path)?;
+            if cached.dev() == current.dev()
+                && cached.ino() == current.ino()
+                && cached.len() == current.len()
+                && cached.ctime() == current.ctime()
+                && cached.ctime_nsec() == current.ctime_nsec()
+            {
+                return Ok(Rc::clone(mesh));
+            }
+        }
+        self.entry = None;
+        let file = std::fs::File::open(path)?;
+        let metadata = file.metadata()?;
+        let mesh: Mesh = serde_json::from_reader(BufReader::new(file))?;
+        ensure!(
+            !mesh.vertices.is_empty()
+                && mesh.vertices.len() % 3 == 0
+                && mesh.vertices.len() <= 3_000_000,
+            "invalid triangle count"
+        );
+        ensure!(
+            mesh.vertices.iter().flatten().all(|v| v.is_finite()),
+            "nonfinite mesh vertex"
+        );
+        let mesh = Rc::new(mesh);
+        // Bound CPU memory retained while another XR application owns the display.
+        // Larger custom meshes still render normally from the temporary allocation.
+        if mesh.vertices.capacity() * std::mem::size_of::<[f32; 8]>() <= 1024 * 1024 {
+            self.entry = Some((metadata, Rc::clone(&mesh)));
+        }
+        Ok(mesh)
+    }
 }
 
 #[derive(Deserialize)]
@@ -113,21 +156,14 @@ pub struct Model {
 }
 
 impl Model {
-    pub fn load(gpu: Rc<Gpu>, pass: vk::RenderPass, directory: &Path) -> Result<Self> {
+    fn load(
+        gpu: Rc<Gpu>,
+        pass: vk::RenderPass,
+        directory: &Path,
+        cache: &mut MeshCache,
+    ) -> Result<Self> {
         let (source_rotation, source_binding_present) = source_model_rotation(directory)?;
-        let mesh: Mesh = serde_json::from_reader(BufReader::new(std::fs::File::open(
-            directory.join("mesh.json"),
-        )?))?;
-        ensure!(
-            !mesh.vertices.is_empty()
-                && mesh.vertices.len() % 3 == 0
-                && mesh.vertices.len() <= 3_000_000,
-            "invalid triangle count"
-        );
-        ensure!(
-            mesh.vertices.iter().flatten().all(|v| v.is_finite()),
-            "nonfinite mesh vertex"
-        );
+        let mesh = cache.load(&directory.join("mesh.json"))?;
         let mut decoder = png::Decoder::new(BufReader::new(std::fs::File::open(
             directory.join("texture.png"),
         )?));
@@ -151,7 +187,7 @@ impl Model {
         Self::from_data(
             gpu,
             pass,
-            mesh.vertices,
+            &mesh.vertices,
             &pixels,
             info.width,
             info.height,
@@ -165,7 +201,7 @@ impl Model {
     fn from_data(
         gpu: Rc<Gpu>,
         pass: vk::RenderPass,
-        vertices: Vec<[f32; 8]>,
+        vertices: &[[f32; 8]],
         pixels: &[u8],
         width: u32,
         height: u32,
@@ -200,7 +236,7 @@ impl Model {
             (vertices.len() * 32) as u64,
             vk::BufferUsageFlags::VERTEX_BUFFER,
         )?;
-        buffer.write(bytes(&vertices))?;
+        buffer.write(bytes(vertices))?;
         m.vertices = Some(buffer);
         // Two crossing thin surfaces keep the beam visible from either eye.
         let mut beam: Vec<[f32; 8]> = Vec::new();
@@ -295,7 +331,7 @@ impl Model {
         Self::from_data(
             gpu,
             pass,
-            vertices,
+            &vertices,
             &[190, 204, 216, 255],
             1,
             1,
@@ -314,7 +350,7 @@ impl Model {
         let mut model = Self::from_data(
             gpu,
             pass,
-            vec![[0.; 8]; 8192],
+            &vec![[0.; 8]; 8192],
             &[174, 206, 222, 255],
             1,
             1,
@@ -793,11 +829,16 @@ impl Drop for Model {
     }
 }
 
-pub fn load_models(gpu: Rc<Gpu>, pass: vk::RenderPass) -> [Option<Model>; 2] {
+pub fn load_models(
+    gpu: Rc<Gpu>,
+    pass: vk::RenderPass,
+    meshes: &mut [MeshCache; 2],
+) -> [Option<Model>; 2] {
     let directory = std::env::var_os("XR_CONTROLLER_MODEL_DIR").map(std::path::PathBuf::from);
-    ["left", "right"].map(|hand| {
+    let [left, right] = meshes;
+    [("left", left), ("right", right)].map(|(hand, cache)| {
         if let Some(directory) = directory.as_ref() {
-            match Model::load(gpu.clone(), pass, &directory.join(hand)) {
+            match Model::load(gpu.clone(), pass, &directory.join(hand), cache) {
                 Ok(model) => return Some(model),
                 Err(error) => {
                     eprintln!("XR_CONTROLLER_MODEL_UNAVAILABLE hand={hand} error={error:#}")
@@ -812,4 +853,31 @@ pub fn load_models(gpu: Rc<Gpu>, pass: vk::RenderPass) -> [Option<Model>; 2] {
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mesh_cache_reuses_valid_vertices_and_reloads_replaced_artwork() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("xr-shell-mesh-test-{}", std::process::id()));
+        std::fs::create_dir(&dir)?;
+        let path = dir.join("mesh.json");
+        let next = dir.join("replacement");
+        let triangle = |v: f32| serde_json::json!({"vertices": ([[v; 8]; 3])});
+        let mut cache = MeshCache::default();
+        std::fs::write(&path, triangle(0.0).to_string())?;
+        let first = cache.load(&path)?;
+        assert!(Rc::ptr_eq(&first, &cache.load(&path)?));
+        std::fs::write(&next, triangle(1.0).to_string())?;
+        std::fs::rename(next, &path)?;
+        let changed = cache.load(&path)?;
+        assert_eq!(changed.vertices[0], [1.0; 8]);
+        assert!(!Rc::ptr_eq(&first, &changed));
+        std::fs::write(&path, br#"{"vertices":[]}"#)?;
+        assert!(cache.load(&path).is_err());
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
 }

@@ -207,6 +207,7 @@ impl Renderer {
         session: &xr::Session<xr::Vulkan>,
         views: &[xr::ViewConfigurationView],
         environment: &Environment,
+        meshes: &mut [crate::controller_model::MeshCache; 2],
         scale: f32,
     ) -> Result<Self> {
         eprintln!("XR_INIT_STAGE=swapchain-formats STATUS=begin");
@@ -306,7 +307,7 @@ impl Renderer {
         r.pipeline().context("create panorama Vulkan pipeline")?;
         r.create_spatial_pipeline()
             .context("create spatial Vulkan pipeline")?;
-        r.controllers = crate::controller_model::load_models(r.gpu.clone(), r.pass);
+        r.controllers = crate::controller_model::load_models(r.gpu.clone(), r.pass, meshes);
         eprintln!("XR_INIT_STAGE=renderer-resources STATUS=complete");
         for (index, v) in views.iter().enumerate() {
             let extent = vk::Extent2D {
