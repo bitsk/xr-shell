@@ -1,6 +1,6 @@
-xr-shell (0.3.24) unstable; urgency=medium
+xr-shell (0.3.25) unstable; urgency=medium
 
-  * Reuse prepared panel layout for native window content updates.
+  * Reuse prepared panel layout across serial-only state and native pixel updates.
 
  -- bits <bigbits@hackx.cc>  Sun, 29 Nov 2026 09:04:13 +0800
 

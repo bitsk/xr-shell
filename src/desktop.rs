@@ -151,6 +151,17 @@ struct Window {
     curved: bool,
 }
 impl Window {
+    fn update_protocol_state(&mut self, state: Value) -> bool {
+        // Serial-only WindowState messages still advance subscribers' snapshots.
+        // The submitted pixels arrive separately in ShmBufferCommit.
+        if let Some(serial) = state.get("commit_serial") {
+            self.state["commit_serial"] = serial.clone();
+        }
+        let layout_changed = self.state != state;
+        self.state = state;
+        layout_changed
+    }
+
     fn windowless_files(&self) -> bool {
         self.state["app_id"] == "org.openkylin.XRFiles" && self.state["role"] == "toplevel"
     }
@@ -1113,8 +1124,8 @@ impl Desktop {
                     count < 32 || self.windows.contains_key(&k),
                     "window limit exceeded"
                 );
-                if let Some(w) = self.windows.get_mut(&k) {
-                    w.state = state;
+                let layout_changed = if let Some(w) = self.windows.get_mut(&k) {
+                    w.update_protocol_state(state)
                 } else {
                     self.windows.insert(
                         k.clone(),
@@ -1133,7 +1144,8 @@ impl Desktop {
                             curved: false,
                         },
                     );
-                }
+                    true
+                };
                 // The client shelf is designed at 1.24 m. Preserve its angular
                 // metrics at Shell's 1.8 m spawn distance, without changing the
                 // shared view-relative placement or manipulation controls.
@@ -1162,7 +1174,8 @@ impl Desktop {
                 {
                     self.set_focus(Some(k.clone()))?;
                 }
-                self.changed();
+                self.state_dirty = true;
+                self.dirty |= layout_changed;
                 p.send(
                     &self.session,
                     "WindowAccepted",

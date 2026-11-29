@@ -75,6 +75,13 @@ fn hover_reuses_other_rasters_without_freezing_text_or_window_updates() {
         },
     );
     assert!(d.panels().unwrap().unwrap().1);
+    let window = d.windows.get_mut("test:1").unwrap();
+    let mut protocol = window.state.clone();
+    protocol["commit_serial"] = json!("2");
+    assert!(!window.update_protocol_state(protocol.clone()));
+    assert_eq!(window.state["commit_serial"], "2");
+    protocol["title"] = json!("renamed");
+    assert!(window.update_protocol_state(protocol));
     let next_pixels = Arc::new(PanelPixels::Owned(vec![37; 32 * 32 * 4]));
     d.windows.get_mut("test:1").unwrap().pixels = next_pixels.clone();
     d.refresh_window_panel("test:1", false);
