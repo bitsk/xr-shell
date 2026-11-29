@@ -204,7 +204,8 @@ impl Gpu {
                 .into_owned();
             println!("XR_VULKAN_DEVICE={name}");
             eprintln!(
-                "XR_TEXTURE_FILTER mipmap=linear anisotropy={anisotropy} atlas_max_lod=3 atlas_edge_padding=16"
+                "XR_TEXTURE_FILTER mipmap=linear anisotropy={anisotropy} atlas_max_lod={} atlas_edge_padding=16",
+                crate::renderer::ATLAS_MAX_LOD
             );
             Ok(Rc::new(Self {
                 device,

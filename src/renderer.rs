@@ -503,7 +503,7 @@ impl Renderer {
                     .max_anisotropy(self.gpu.anisotropy)
                     // Sixteen duplicated edge texels isolate the first four levels,
                     // including the two-tap anisotropic footprint at the coarsest LOD.
-                    .max_lod(3.),
+                    .max_lod(ATLAS_MAX_LOD as f32),
                 None,
             )?;
             self.descriptor_layout = d.create_descriptor_set_layout(
@@ -1343,6 +1343,8 @@ fn panel_indices(gpu: Rc<Gpu>) -> Result<Buffer> {
     Ok(buffer)
 }
 
+pub(crate) const ATLAS_MAX_LOD: u32 = 3;
+
 fn mip_count(width: u32, height: u32) -> u32 {
     32 - width.max(height).leading_zeros()
 }
@@ -1582,6 +1584,7 @@ struct Atlas {
     view: vk::ImageView,
     width: u32,
     height: u32,
+    levels: u32,
     initialized: bool,
 }
 impl Atlas {
@@ -1593,6 +1596,7 @@ impl Atlas {
             view: vk::ImageView::null(),
             width,
             height,
+            levels: mip_count(width, height).min(ATLAS_MAX_LOD + 1),
             initialized: false,
         };
         unsafe {
@@ -1606,7 +1610,7 @@ impl Atlas {
                         height,
                         depth: 1,
                     })
-                    .mip_levels(mip_count(width, height))
+                    .mip_levels(a.levels)
                     .array_layers(1)
                     .samples(vk::SampleCountFlags::TYPE_1)
                     .tiling(vk::ImageTiling::OPTIMAL)
@@ -1641,7 +1645,7 @@ impl Atlas {
                     })
                     .view_type(vk::ImageViewType::TYPE_2D)
                     .format(vk::Format::R8G8B8A8_SRGB)
-                    .subresource_range(colour_range().level_count(mip_count(width, height))),
+                    .subresource_range(colour_range().level_count(a.levels)),
                 None,
             )?;
         }
@@ -1693,7 +1697,7 @@ impl Renderer {
                     },
                     vk::AccessFlags::TRANSFER_WRITE,
                 )
-                .subresource_range(colour_range().level_count(mip_count(a.width, a.height)))],
+                .subresource_range(colour_range().level_count(a.levels))],
             );
             if upload.clear {
                 d.cmd_clear_color_image(
@@ -1774,7 +1778,7 @@ impl Renderer {
                 a.image,
                 a.width,
                 a.height,
-                mip_count(a.width, a.height),
+                a.levels,
                 upload.dirty_bounds,
             );
         }

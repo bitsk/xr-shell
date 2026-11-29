@@ -1,3 +1,9 @@
+xr-shell (0.3.26) unstable; urgency=medium
+
+  * Build window atlas mipmaps only through the sampler maximum LOD.
+
+ -- bits <bigbits@hackx.cc>  Sun, 29 Nov 2026 12:26:02 +0800
+
 xr-shell (0.3.25) unstable; urgency=medium
 
   * Reuse prepared panel layout across serial-only state and native pixel updates.
