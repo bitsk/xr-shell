@@ -1,3 +1,9 @@
+xr-shell (0.3.27) unstable; urgency=medium
+
+  * Retain atlas coordinates and bindings for pixel-only window updates.
+
+ -- bits <bigbits@hackx.cc>  Sun, 29 Nov 2026 12:32:08 +0800
+
 xr-shell (0.3.26) unstable; urgency=medium
 
   * Build window atlas mipmaps only through the sampler maximum LOD.

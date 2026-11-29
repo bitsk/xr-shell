@@ -1817,6 +1817,32 @@ impl Renderer {
             )
         })
     }
+    fn bind_atlas(&self, atlas: &Atlas) {
+        unsafe {
+            let images = [vk::DescriptorImageInfo::default()
+                .sampler(self.atlas_sampler)
+                .image_view(atlas.view)
+                .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
+            let buffer = [vk::DescriptorBufferInfo::default()
+                .buffer(self.ui_uniform.as_ref().unwrap().handle)
+                .range(UI_UNIFORM_BYTES)];
+            self.gpu.device.update_descriptor_sets(
+                &[
+                    vk::WriteDescriptorSet::default()
+                        .dst_set(self.descriptor)
+                        .dst_binding(1)
+                        .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                        .image_info(&images),
+                    vk::WriteDescriptorSet::default()
+                        .dst_set(self.descriptor)
+                        .dst_binding(2)
+                        .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
+                        .buffer_info(&buffer),
+                ],
+                &[],
+            );
+        }
+    }
     pub fn update_panels(&mut self, panels: &[crate::desktop::Panel]) -> Result<()> {
         let started = std::time::Instant::now();
         ensure!(panels.len() <= 2048, "draw item limit");
@@ -1844,11 +1870,12 @@ impl Renderer {
         ensure!(height <= 8192, "spatial atlas capacity");
         // A second update before a render replaces the pending batch with a
         // complete snapshot; never lose a tile staged by the previous update.
+        let replace_image = self
+            .atlas
+            .as_ref()
+            .is_none_or(|a| a.width != width || a.height != height);
         let full = self.atlas_upload.is_some()
-            || self
-                .atlas
-                .as_ref()
-                .is_none_or(|a| a.width != width || a.height != height)
+            || replace_image
             || panels.len() != self.atlas_entries.len()
             || panels.iter().zip(&packing).any(|(p, position)| {
                 self.atlas_entries
@@ -1867,18 +1894,6 @@ impl Renderer {
                 .then_some(i)
             })
             .collect();
-        self.uv_map.clear();
-        for (p, (x, y)) in panels.iter().zip(&packing) {
-            self.uv_map.insert(
-                p.id.clone(),
-                [
-                    (*x as f32 + 0.5) / width as f32,
-                    (*y as f32 + 0.5) / height as f32,
-                    (p.width - 1) as f32 / width as f32,
-                    (p.height - 1) as f32 / height as f32,
-                ],
-            );
-        }
         if !changed.is_empty() || self.atlas.as_ref().is_none_or(|a| !a.initialized) {
             let upload_bytes: usize = changed.iter().map(|&i| panels[i].bgra.len()).sum();
             let staging = if upload_bytes == 0 {
@@ -1930,12 +1945,10 @@ impl Renderer {
             }
             // The preceding render completed before XR release. Keep this batch
             // alive through the next stereo submission and its completion fence.
-            if self
-                .atlas
-                .as_ref()
-                .is_none_or(|a| a.width != width || a.height != height)
-            {
-                self.atlas = Some(Atlas::new(self.gpu.clone(), width, height)?);
+            if replace_image {
+                let atlas = Atlas::new(self.gpu.clone(), width, height)?;
+                self.bind_atlas(&atlas);
+                self.atlas = Some(atlas);
             }
             self.atlas_upload = Some(AtlasUpload {
                 staging,
@@ -1954,46 +1967,41 @@ impl Renderer {
                 );
             }
         } // unchanged textures require neither allocation nor a GPU upload
-        self.atlas_entries = panels
-            .iter()
-            .zip(packing)
-            .map(|(p, position)| {
-                (
-                    p.id.clone(),
-                    AtlasEntry {
-                        position,
-                        size: (p.width, p.height),
-                        pixels: p.bgra.clone(),
-                    },
-                )
-            })
-            .collect();
-        unsafe {
-            let images = [vk::DescriptorImageInfo::default()
-                .sampler(self.atlas_sampler)
-                .image_view(self.atlas.as_ref().unwrap().view)
-                .image_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)];
-            let buffer = [vk::DescriptorBufferInfo::default()
-                .buffer(self.ui_uniform.as_ref().unwrap().handle)
-                .range(UI_UNIFORM_BYTES)];
-            self.gpu.device.update_descriptor_sets(
-                &[
-                    vk::WriteDescriptorSet::default()
-                        .dst_set(self.descriptor)
-                        .dst_binding(1)
-                        .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-                        .image_info(&images),
-                    vk::WriteDescriptorSet::default()
-                        .dst_set(self.descriptor)
-                        .dst_binding(2)
-                        .descriptor_type(vk::DescriptorType::STORAGE_BUFFER)
-                        .buffer_info(&buffer),
-                ],
-                &[],
-            );
-        }
         if full {
+            self.uv_map.clear();
+            for (p, (x, y)) in panels.iter().zip(&packing) {
+                self.uv_map.insert(
+                    p.id.clone(),
+                    [
+                        (*x as f32 + 0.5) / width as f32,
+                        (*y as f32 + 0.5) / height as f32,
+                        (p.width - 1) as f32 / width as f32,
+                        (p.height - 1) as f32 / height as f32,
+                    ],
+                );
+            }
+            self.atlas_entries = panels
+                .iter()
+                .zip(packing)
+                .map(|(p, position)| {
+                    (
+                        p.id.clone(),
+                        AtlasEntry {
+                            position,
+                            size: (p.width, p.height),
+                            pixels: p.bgra.clone(),
+                        },
+                    )
+                })
+                .collect();
             self.uniform_offset = None;
+        } else {
+            // The layout check above verified every entry. Only its pixel
+            // snapshot can change until a panel moves within the atlas.
+            for i in changed {
+                let panel = &panels[i];
+                self.atlas_entries.get_mut(&panel.id).unwrap().pixels = panel.bgra.clone();
+            }
         }
         Ok(())
     }
